@@ -1,0 +1,17 @@
+[package]
+name = "solidcraft-agent"
+description = "The agent's command line for the SolidCraft window that the Clatch launcher runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "solidcraft-agent"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+solidcraft-control = { workspace = true }
