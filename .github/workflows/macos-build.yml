@@ -13,7 +13,7 @@ name: macOS build
 on:
   workflow_dispatch:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -30,8 +30,9 @@ jobs:
   dmg:
     name: macOS dmg (${{ matrix.arch }})
     # GitHub-hosted macOS 15 on Apple Silicon; the Intel build cross-compiles on the same runner.
+    # A cold build takes about 3 hours; the cache makes later ones faster. 360 is the hosted maximum.
     runs-on: macos-15
-    timeout-minutes: 240
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
