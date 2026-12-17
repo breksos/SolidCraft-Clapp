@@ -1,0 +1,67 @@
+# macOS builds on GitHub's own hosted runners, free for public repositories.
+#
+# The other workflows run on Blacksmith runners and only in the upstream organisation, so in this
+# repository they stay queued. This one needs neither: it runs the release packaging script
+# (packaging/macos/package.sh) on `macos-15` and uploads a .dmg per architecture as a run artifact.
+#
+# The builds are unsigned (ad-hoc signed, not notarized): on first launch, right-click the app and
+# choose Open, or run `xattr -dr com.apple.quarantine /Applications/SolidCraft.app`.
+#
+# Ways in: every push to main, or Actions > macOS build > Run workflow on any branch.
+name: macOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  dmg:
+    name: macOS dmg (${{ matrix.arch }})
+    # GitHub-hosted macOS 15 on Apple Silicon; the Intel build cross-compiles on the same runner.
+    runs-on: macos-15
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: macos-build-${{ matrix.arch }}
+      - name: Version
+        run: |
+          short="$(git rev-parse --short=8 HEAD)"
+          echo "SHORT_SHA=$short" >>"$GITHUB_ENV"
+      - name: Build and package (dmg, ad-hoc signed)
+        run: packaging/macos/package.sh --arch ${{ matrix.arch }}
+      - name: Show output
+        run: ls -la dist/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solidcraft-${{ env.SHORT_SHA }}-macos-${{ matrix.arch }}
+          path: |
+            dist/release/*.dmg
+            dist/release/*.zip
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
