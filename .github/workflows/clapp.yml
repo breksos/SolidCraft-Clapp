@@ -1,0 +1,117 @@
+# The SolidCraft clapp, built on GitHub-hosted runners (this repository has no others).
+#
+# windows: tests the Clatch code, builds the app and its agent CLI, packs the .clapp
+#   (clapp/pack.ps1), smoke-tests the packaged CLI and uploads the .clapp. Required.
+# macos-dmg: the release packaging script on macos-15, one ad-hoc signed .dmg per architecture
+#   (on first launch: right-click the app and choose Open, or
+#   `xattr -dr com.apple.quarantine /Applications/SolidCraft.app`).
+#
+# Ways in: every push to main, or Actions > Clapp > Run workflow on any branch.
+name: Clapp
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clapp-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    name: Windows clapp
+    runs-on: windows-latest
+    # The build is long and cold on a fresh cache; later runs reuse the cache.
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: clapp-windows
+          # A build that fails still seeds the cache, so the next attempt does not start cold.
+          cache-on-failure: true
+      - name: Test the Clatch code (the agent CLI, and the app's launcher link when it compiles)
+        shell: pwsh
+        run: cargo test --locked -p solidcraft-agent
+      - name: Build and pack the .clapp
+        shell: pwsh
+        run: ./clapp/pack.ps1
+      - name: Smoke-test the packaged CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = 'clapp/pkg'
+          $m = Get-Content "$pkg/clatch.json" -Raw | ConvertFrom-Json
+          $bin = Join-Path $pkg "$($m.connector.cliBin).exe"
+          Write-Host "cliBin: $bin"
+          # An exe with an unsatisfied import cannot print its help at all.
+          $help = (& $bin help | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'help failed' }
+          $help
+          foreach ($c in $m.connector.commands) {
+            if ($help -notmatch "(?m)\b$([regex]::Escape($c.name))\b") { throw "help does not list the declared command '$($c.name)'" }
+          }
+          # With no app running it must fail with its own sentence: proof it got as far as looking for the window.
+          $out = (& $bin status 2>&1 | Out-String)
+          if ($LASTEXITCODE -eq 0) { throw 'status succeeded with no app running' }
+          if ($out -notmatch "isn't open") { throw "unexpected status output: $out" }
+          $out
+          Get-ChildItem $pkg -Recurse -File | ForEach-Object { $_.FullName.Substring((Resolve-Path $pkg).Path.Length) }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: com.breksos.solidcraft-windows-x64-clapp
+          path: clapp/out/*.clapp
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+  macos-dmg:
+    name: macOS dmg (${{ matrix.arch }})
+    # GitHub-hosted macOS 15 on Apple Silicon; the Intel build cross-compiles on the same runner.
+    # A cold build takes about 3 hours; the cache makes later ones faster. 360 is the hosted maximum.
+    runs-on: macos-15
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: macos-build-${{ matrix.arch }}
+      - name: Version
+        run: |
+          short="$(git rev-parse --short=8 HEAD)"
+          echo "SHORT_SHA=$short" >>"$GITHUB_ENV"
+      - name: Build and package (dmg, ad-hoc signed)
+        run: packaging/macos/package.sh --arch ${{ matrix.arch }}
+      - name: Show output
+        run: ls -la dist/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solidcraft-${{ env.SHORT_SHA }}-macos-${{ matrix.arch }}
+          path: |
+            dist/release/*.dmg
+            dist/release/*.zip
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
