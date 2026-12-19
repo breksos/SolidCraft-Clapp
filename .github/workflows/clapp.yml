@@ -68,6 +68,8 @@ jobs:
           if ($out -notmatch "isn't open") { throw "unexpected status output: $out" }
           $out
           Get-ChildItem $pkg -Recurse -File | ForEach-Object { $_.FullName.Substring((Resolve-Path $pkg).Path.Length) }
+          # pwsh would otherwise end the step with the exit code of `status`, which fails on purpose.
+          exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: com.breksos.solidcraft-windows-x64-clapp
